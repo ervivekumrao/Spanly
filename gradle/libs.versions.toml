@@ -12,7 +12,7 @@ navigationUi = "2.9.7"
 mavenPublish = "0.36.0"
 
 mockito = "5.23.0"
-mockito-kotlin = "6.3.0"
+mockito-kotlin = "6.4.0"
 robolectric = "4.16.1"
 androidx-test-core = "1.7.0"
 

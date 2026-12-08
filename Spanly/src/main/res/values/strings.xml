@@ -1,6 +1,4 @@
 <resources>
-    <string name="app_name">Time Span Selector</string>
-
     <!-- ... Time Span Selector strings ... -->
     <string name="tss_span_changed_announcement">Selected span from %1$s to %2$s.</string>
     <string name="tss_overnight_a11y">Overnight.</string>

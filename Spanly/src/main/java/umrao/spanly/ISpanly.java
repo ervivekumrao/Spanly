@@ -149,9 +149,9 @@ public interface ISpanly {
     /**
      * Set the listener to be notified when the time span changes.
      *
-     * @param listener The listener to set.
+     * @param listener The listener to set, or null to clear.
      */
-    void setOnSpanChangeListener(@NonNull OnSpanChangeListener listener);
+    void setOnSpanChangeListener(@Nullable OnSpanChangeListener listener);
 
     /**
      * Get the current span change listener.
@@ -498,7 +498,7 @@ public interface ISpanly {
     /**
      * Set the horizontal offset of the thumb shadow.
      *
-     * @param dx Offset in pixels.
+     * @param dx Offset in DP.
      */
     void setThumbShadowDx(float dx);
 
@@ -512,7 +512,7 @@ public interface ISpanly {
     /**
      * Set the vertical offset of the thumb shadow.
      *
-     * @param dy Offset in pixels.
+     * @param dy Offset in DP.
      */
     void setThumbShadowDy(float dy);
 
@@ -526,7 +526,7 @@ public interface ISpanly {
     /**
      * Set the elevation (blur radius) of the thumb shadow.
      *
-     * @param thumbElevation Elevation in pixels.
+     * @param thumbElevation Elevation in DP.
      */
     void setThumbElevation(float thumbElevation);
 
@@ -542,7 +542,7 @@ public interface ISpanly {
      *
      * @param dxDp           Horizontal offset in DP.
      * @param dyDp           Vertical offset in DP.
-     * @param thumbElevation Elevation/Blur in pixels.
+     * @param thumbElevation Elevation/Blur in DP.
      * @param color          Shadow color.
      */
     void setThumbShadow(float dxDp, float dyDp, float thumbElevation, @ColorInt int color);
@@ -654,7 +654,7 @@ public interface ISpanly {
     /**
      * Set the radius of the thumb handles.
      *
-     * @param radius Radius in pixels.
+     * @param radius Radius in DP.
      */
     void setThumbRadius(float radius);
 
@@ -675,7 +675,7 @@ public interface ISpanly {
     /**
      * Set the extra touch area padding around the thumbs.
      *
-     * @param thumbTouchRadiusPadding Padding in pixels.
+     * @param thumbTouchRadiusPadding Padding in DP.
      */
     void setThumbTouchRadiusPadding(float thumbTouchRadiusPadding);
 
@@ -697,7 +697,7 @@ public interface ISpanly {
     /**
      * Set the border thickness of the thumb handles.
      *
-     * @param width Width in pixels.
+     * @param width Width in DP.
      */
     void setThumbStrokeWidth(float width);
 
@@ -761,7 +761,7 @@ public interface ISpanly {
     /**
      * Set the distance between the track and the tick marks.
      *
-     * @param distance Distance in pixels.
+     * @param distance Distance in DP.
      */
     void setTickDistanceFromTrack(float distance);
 
@@ -775,7 +775,7 @@ public interface ISpanly {
     /**
      * Set the distance between tick marks and their respective labels.
      *
-     * @param distance Distance in pixels.
+     * @param distance Distance in DP.
      */
     void setTickLabelDistanceFromTick(float distance);
 
@@ -862,7 +862,7 @@ public interface ISpanly {
     /**
      * Set the thickness of the hour tick marks.
      *
-     * @param width Width in pixels.
+     * @param width Width in DP.
      */
     void setHourTickWidth(float width);
 
@@ -876,7 +876,7 @@ public interface ISpanly {
     /**
      * Set the thickness of the minute tick marks.
      *
-     * @param width Width in pixels.
+     * @param width Width in DP.
      */
     void setMinuteTickWidth(float width);
 
@@ -890,15 +890,15 @@ public interface ISpanly {
     /**
      * Set thickness for both hour and minute ticks simultaneously.
      *
-     * @param hourTickWidth   Width for hour ticks.
-     * @param minuteTickWidth Width for minute ticks.
+     * @param hourTickWidth   Width for hour ticks in DP.
+     * @param minuteTickWidth Width for minute ticks in DP.
      */
     void setTicksWidth(float hourTickWidth, float minuteTickWidth);
 
     /**
      * Set the length of the hour tick marks.
      *
-     * @param height Length in pixels.
+     * @param height Length in DP.
      */
     void setHourTickHeight(float height);
 
@@ -912,7 +912,7 @@ public interface ISpanly {
     /**
      * Set the length of the minute tick marks.
      *
-     * @param height Length in pixels.
+     * @param height Length in DP.
      */
     void setMinuteTickHeight(float height);
 
@@ -926,8 +926,8 @@ public interface ISpanly {
     /**
      * Set lengths for both hour and minute ticks simultaneously.
      *
-     * @param hourTickHeight   Length for hour ticks.
-     * @param minuteTickHeight Length for minute ticks.
+     * @param hourTickHeight   Length for hour ticks in DP.
+     * @param minuteTickHeight Length for minute ticks in DP.
      */
     void setTicksHeight(float hourTickHeight, float minuteTickHeight);
 
@@ -964,7 +964,7 @@ public interface ISpanly {
     /**
      * Set the thickness of the background track.
      *
-     * @param width Width in pixels.
+     * @param width Width in DP.
      */
     void setTrackWidth(float width);
 

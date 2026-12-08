@@ -19,10 +19,8 @@ package umrao.spanly;
 import android.content.Context;
 import android.content.res.TypedArray;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
-import android.graphics.PorterDuff;
 import android.graphics.RectF;
 import android.graphics.SweepGradient;
 import android.graphics.Typeface;
@@ -31,11 +29,9 @@ import android.util.AttributeSet;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.SoundEffectConstants;
-import android.view.accessibility.AccessibilityManager;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.graphics.drawable.DrawableCompat;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -66,7 +62,6 @@ public class SpanlyDial extends BaseSpanly {
     private int lastSpanDragMinutes = 0;
     private boolean isThumbAmbiguous = false;
     private float downTouchAngle = 0f;
-    private AccessibilityManager accessibilityManager;
 
     private static class CircularLabelItem {
         final float x;
@@ -101,17 +96,14 @@ public class SpanlyDial extends BaseSpanly {
      * Initializes the view with default values and custom attributes.
      */
     private void init(Context context, @Nullable AttributeSet attrs) {
-        try {
-            accessibilityManager = (AccessibilityManager) context.getSystemService(Context.ACCESSIBILITY_SERVICE);
-        } catch (Throwable ignored) {
-        }
         initializeDefaultValues();
         initializeDefaultColors();
         if (attrs != null) {
             initializeFromAttributes(context, attrs);
         }
+        refreshPreparedThumbDrawables();
         syncStateController();
-        setupPaints();
+        onPaintConfigChanged();
         setFocusable(true);
         setClickable(true);
         try {
@@ -150,8 +142,16 @@ public class SpanlyDial extends BaseSpanly {
             thumbMinuteStep = a.getInt(R.styleable.SpanlyDial_tss_thumbMinuteStep, DEFAULT_THUMB_MINUTE_STEP);
             isOvernightSpanAllowed = a.getBoolean(R.styleable.SpanlyDial_tss_allowOvernightSpan, isOvernightSpanAllowed);
 
-            currentStartMinutes = getStartTimeFromAttrs(a);
-            currentEndMinutes = getEndTimeFromAttrs(a);
+            currentStartMinutes = parseTimeFromAttributes(
+                    a,
+                    R.styleable.SpanlyDial_tss_spanStartInMinutes,
+                    R.styleable.SpanlyDial_tss_spanStartTime,
+                    currentStartMinutes);
+            currentEndMinutes = parseTimeFromAttributes(
+                    a,
+                    R.styleable.SpanlyDial_tss_spanEndInMinutes,
+                    R.styleable.SpanlyDial_tss_spanEndTime,
+                    currentEndMinutes);
             minDurationMinutes = a.getInt(R.styleable.SpanlyDial_tss_minDurationMinutes, minDurationMinutes);
             maxDurationMinutes = a.getInt(R.styleable.SpanlyDial_tss_maxDurationMinutes, maxDurationMinutes);
 
@@ -194,7 +194,7 @@ public class SpanlyDial extends BaseSpanly {
             isSpanTextShown = a.getBoolean(R.styleable.SpanlyDial_tss_showSpanText, isSpanTextShown);
 
             if (a.hasValue(R.styleable.SpanlyDial_tss_textColor)) {
-                int commonColor = a.getColor(R.styleable.SpanlyDial_tss_textColor, Color.BLACK);
+                int commonColor = a.getColor(R.styleable.SpanlyDial_tss_textColor, android.graphics.Color.BLACK);
                 tickLabelColor = commonColor;
                 spanTextColor = commonColor;
             }
@@ -215,36 +215,11 @@ public class SpanlyDial extends BaseSpanly {
         }
     }
 
-    private int getStartTimeFromAttrs(TypedArray a) {
-        int minutes = a.getInt(R.styleable.SpanlyDial_tss_spanStartInMinutes, currentStartMinutes);
-        String timeStr = a.getString(R.styleable.SpanlyDial_tss_spanStartTime);
-        if (timeStr != null) {
-            try {
-                minutes = TimeUtils.convertTimeToMinutes(timeStr);
-            } catch (Exception e) {
-                android.util.Log.w("TimeSpanSelector", "Failed to parse XML start time: " + timeStr, e);
-            }
-        }
-        return TimeUtils.snapToStep(minutes, thumbMinuteStep);
-    }
-
-    private int getEndTimeFromAttrs(TypedArray a) {
-        int minutes = a.getInt(R.styleable.SpanlyDial_tss_spanEndInMinutes, currentEndMinutes);
-        String timeStr = a.getString(R.styleable.SpanlyDial_tss_spanEndTime);
-        if (timeStr != null) {
-            try {
-                minutes = TimeUtils.convertTimeToMinutes(timeStr);
-            } catch (Exception e) {
-                android.util.Log.w("TimeSpanSelector", "Failed to parse XML end time: " + timeStr, e);
-            }
-        }
-        return TimeUtils.snapToStep(minutes, thumbMinuteStep);
-    }
-
     /**
-     * Initializes and configures Paint objects used for drawing the circular dial.
+     * Synchronizes Paint objects with the current view configuration.
      */
-    private void setupPaints() {
+    @Override
+    protected void onPaintConfigChanged() {
         ringPaint.setStyle(Paint.Style.STROKE);
         ringPaint.setStrokeWidth(trackWidth);
         ringPaint.setColor(trackColor);
@@ -252,7 +227,9 @@ public class SpanlyDial extends BaseSpanly {
 
         spanPaint.setStyle(Paint.Style.STROKE);
         spanPaint.setStrokeWidth(trackWidth);
-        spanPaint.setColor(spanColor);
+        if (spanGradientColors == null || spanGradientColors.length < 2) {
+            spanPaint.setColor(spanColor);
+        }
         spanPaint.setStrokeCap(Paint.Cap.ROUND);
 
         tickPaint.setStyle(Paint.Style.STROKE);
@@ -268,7 +245,11 @@ public class SpanlyDial extends BaseSpanly {
 
         thumbShadowPaint.setColor(thumbFillColor);
         thumbShadowPaint.setStyle(Paint.Style.FILL);
-        thumbShadowPaint.setShadowLayer(thumbElevation, thumbShadowDx, thumbShadowDy, thumbShadowColor);
+        if (thumbElevation > 0) {
+            thumbShadowPaint.setShadowLayer(thumbElevation, thumbShadowDx, thumbShadowDy, thumbShadowColor);
+        } else {
+            thumbShadowPaint.clearShadowLayer();
+        }
 
         thumbStrokePaint.setStyle(Paint.Style.STROKE);
         thumbStrokePaint.setStrokeWidth(thumbStrokeWidth);
@@ -278,49 +259,40 @@ public class SpanlyDial extends BaseSpanly {
         spanTextPaint.setTextSize(spanTextSize);
         spanTextPaint.setTextAlign(Paint.Align.CENTER);
         spanTextPaint.setTypeface(Typeface.create(Typeface.DEFAULT, spanTextStyle));
+
+        blockedPaint.setStyle(Paint.Style.STROKE);
+        blockedPaint.setStrokeWidth(trackWidth);
+        blockedPaint.setStrokeCap(Paint.Cap.BUTT);
     }
 
     @Override
-    public void setSpanTextColor(int color) {
-        super.setSpanTextColor(color);
-        spanTextPaint.setColor(spanTextColor);
-        invalidate();
-    }
-
-    @Override
-    public void setTickLabelColor(int color) {
-        super.setTickLabelColor(color);
-        tickLabelPaint.setColor(tickLabelColor);
-        updateTickGeometry();
-        invalidate();
-    }
-
-    @Override
-    public void set24HourFormat(boolean is24HourFormat) {
-        super.set24HourFormat(is24HourFormat);
-        updateTickGeometry();
+    protected void onLayoutConfigChanged() {
+        if (getWidth() > 0 && getHeight() > 0) {
+            updateLayoutGeometry(getWidth(), getHeight());
+        }
     }
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         float textSpace = 0;
         if (isSpanTextShown && spanTextPosition != SpanTextPosition.CENTER) {
-            String text = getFormattedSpanText();
-            String[] lines = text.split("\n");
+            String[] lines = getCachedSpanTextLines();
+            int lineCount = (lines != null && lines.length > 0) ? lines.length : 1;
             Paint.FontMetrics fm = spanTextPaint.getFontMetrics();
             float lineHeight = fm.descent - fm.ascent;
-            float totalBlockHeight = lines.length * lineHeight;
+            float totalBlockHeight = lineCount * lineHeight;
             float margin = dp(12);
             textSpace = totalBlockHeight + margin;
         }
 
-        int width = MeasureSpec.getSize(widthMeasureSpec);
+        float safePadding = Math.max(thumbRadius + thumbElevation, trackWidth / 2f) + thumbStrokeWidth + dp(4);
+        int minWidth = (int) (dp(200) + safePadding * 2 + getPaddingLeft() + getPaddingRight());
+        int width = resolveSize(minWidth, widthMeasureSpec);
+
         int heightMode = MeasureSpec.getMode(heightMeasureSpec);
         int height = MeasureSpec.getSize(heightMeasureSpec);
-
         if (heightMode != MeasureSpec.EXACTLY) {
-            float safePadding = Math.max(thumbRadius + thumbElevation, trackWidth / 2f) + thumbStrokeWidth + dp(4);
-            int minHeight = (int) (dp(200) + safePadding * 2 + textSpace);
+            int minHeight = (int) (dp(200) + safePadding * 2 + textSpace + getPaddingTop() + getPaddingBottom());
             height = resolveSize(minHeight, heightMeasureSpec);
         }
         setMeasuredDimension(width, height);
@@ -329,6 +301,10 @@ public class SpanlyDial extends BaseSpanly {
     @Override
     protected void onSizeChanged(int w, int h, int oldWidth, int oldHeight) {
         super.onSizeChanged(w, h, oldWidth, oldHeight);
+        updateLayoutGeometry(w, h);
+    }
+
+    private void updateLayoutGeometry(int w, int h) {
         float textSpaceTop = 0;
         float textSpaceBottom = 0;
         float margin = dp(12);
@@ -349,7 +325,7 @@ public class SpanlyDial extends BaseSpanly {
         }
 
         float safePadding = Math.max(thumbRadius + thumbElevation, trackWidth / 2f) + thumbStrokeWidth + dp(4);
-        cx = w / 2f;
+        cx = getPaddingLeft() + (w - getPaddingLeft() - getPaddingRight()) / 2f;
 
         float availableHeight = h - getPaddingTop() - getPaddingBottom() - textSpaceTop - textSpaceBottom;
         float availableWidth = w - getPaddingLeft() - getPaddingRight();
@@ -455,9 +431,6 @@ public class SpanlyDial extends BaseSpanly {
 
     private void drawBlockedIntervals(@NonNull Canvas canvas) {
         if (blockedIntervals.isEmpty() || viewRadius <= 0) return;
-        blockedPaint.setStyle(Paint.Style.STROKE);
-        blockedPaint.setStrokeWidth(trackWidth);
-        blockedPaint.setStrokeCap(Paint.Cap.BUTT);
         for (BlockedInterval interval : blockedIntervals) {
             blockedPaint.setColor(interval.getColor());
             float sAngle = minutesToAngle(interval.getStartMinutes());
@@ -501,34 +474,20 @@ public class SpanlyDial extends BaseSpanly {
     }
 
     private void drawThumb(@NonNull Canvas canvas) {
-        drawSingleThumb(canvas, currentStartMinutes, startThumbDrawable, startThumbDrawableTintColor);
-        drawSingleThumb(canvas, currentEndMinutes, endThumbDrawable, endThumbDrawableTintColor);
+        drawSingleThumb(canvas, currentStartMinutes, getPreparedStartThumbDrawable());
+        drawSingleThumb(canvas, currentEndMinutes, getPreparedEndThumbDrawable());
     }
 
-    private void drawSingleThumb(Canvas canvas, int minutes, Drawable d, int tint) {
+    private void drawSingleThumb(Canvas canvas, int minutes, @Nullable Drawable preparedDrawable) {
         float angle = minutesToAngle(minutes);
         double rad = Math.toRadians(angle - 90);
         float posX = cx + (float) (viewRadius * Math.cos(rad));
         float posY = cy + (float) (viewRadius * Math.sin(rad));
 
-        thumbPaint.setColor(thumbFillColor);
         if (thumbElevation > 0) canvas.drawCircle(posX, posY, thumbRadius, thumbShadowPaint);
         canvas.drawCircle(posX, posY, thumbRadius, thumbPaint);
-        if (d != null) {
-            Drawable drawableToDraw = d.mutate();
-            if (tint != Color.TRANSPARENT) {
-                drawableToDraw.setColorFilter(tint, PorterDuff.Mode.SRC_IN);
-            } else {
-                drawableToDraw.clearColorFilter();
-                DrawableCompat.setTintList(drawableToDraw, null);
-            }
-            float size = thumbRadius * 1.2f;
-            drawableToDraw.setBounds((int) (posX - size / 2f), (int) (posY - size / 2f), (int) (posX + size / 2f), (int) (posY + size / 2f));
-            drawableToDraw.draw(canvas);
-        }
+        drawThumbDrawable(canvas, preparedDrawable, posX, posY, thumbRadius * 1.2f);
         if (thumbStrokeWidth > 0) {
-            thumbStrokePaint.setColor(thumbStrokeColor);
-            thumbStrokePaint.setStrokeWidth(thumbStrokeWidth);
             canvas.drawCircle(posX, posY, thumbRadius - thumbStrokeWidth / 2f, thumbStrokePaint);
         }
     }
@@ -584,30 +543,11 @@ public class SpanlyDial extends BaseSpanly {
         if (!isEnabled()) return false;
         float x = event.getX(), y = event.getY();
         int minutes = angleToMinutes(calculateAngleFromPoint(x, y));
-        switch (event.getAction()) {
+        switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                activeThumb = getActiveThumb(x, y);
+                isThumbAmbiguous = false;
+                activeThumb = resolveDownThumb(x, y);
                 if (activeThumb != Thumb.NONE) {
-                    float sAngle = minutesToAngle(currentStartMinutes);
-                    double sRad = Math.toRadians(sAngle - 90);
-                    float sx = cx + (float) (viewRadius * Math.cos(sRad));
-                    float sy = cy + (float) (viewRadius * Math.sin(sRad));
-
-                    float eAngle = minutesToAngle(currentEndMinutes);
-                    double eRad = Math.toRadians(eAngle - 90);
-                    float ex = cx + (float) (viewRadius * Math.cos(eRad));
-                    float ey = cy + (float) (viewRadius * Math.sin(eRad));
-
-                    float r = thumbRadius + thumbTouchRadiusPadding;
-                    float d1 = (float) Math.hypot(x - sx, y - sy);
-                    float d2 = (float) Math.hypot(x - ex, y - ey);
-                    if (d1 <= r && d2 <= r) {
-                        isThumbAmbiguous = true;
-                        downTouchAngle = calculateAngleFromPoint(x, y);
-                    } else {
-                        isThumbAmbiguous = false;
-                    }
-
                     if (dragChangeListener != null) {
                         if (!dragChangeListener.onDragStart(activeThumb)) {
                             activeThumb = Thumb.NONE;
@@ -646,7 +586,11 @@ public class SpanlyDial extends BaseSpanly {
                             if (targetThumb != activeThumb) {
                                 if (dragChangeListener != null) {
                                     dragChangeListener.onDragStop(activeThumb);
-                                    dragChangeListener.onDragStart(targetThumb);
+                                    if (!dragChangeListener.onDragStart(targetThumb)) {
+                                        activeThumb = Thumb.NONE;
+                                        isThumbAmbiguous = false;
+                                        return false;
+                                    }
                                 }
                                 activeThumb = targetThumb;
                             }
@@ -679,11 +623,10 @@ public class SpanlyDial extends BaseSpanly {
 
     @Override
     public boolean performClick() {
-        super.performClick();
-        return true;
+        return super.performClick();
     }
 
-    private Thumb getActiveThumb(float x, float y) {
+    private Thumb resolveDownThumb(float x, float y) {
         float sAngle = minutesToAngle(currentStartMinutes);
         double sRad = Math.toRadians(sAngle - 90);
         float sx = cx + (float) (viewRadius * Math.cos(sRad));
@@ -697,7 +640,13 @@ public class SpanlyDial extends BaseSpanly {
         float r = thumbRadius + thumbTouchRadiusPadding;
         float d1 = (float) Math.hypot(x - sx, y - sy);
         float d2 = (float) Math.hypot(x - ex, y - ey);
-        if (d1 <= r && d2 <= r) return d1 < d2 ? Thumb.START : Thumb.END;
+        if (d1 <= r && d2 <= r) {
+            if (Math.hypot(sx - ex, sy - ey) <= thumbRadius * 1.5f) {
+                isThumbAmbiguous = true;
+                downTouchAngle = calculateAngleFromPoint(x, y);
+            }
+            return d1 < d2 ? Thumb.START : Thumb.END;
+        }
         if (d1 <= r) return Thumb.START;
         if (d2 <= r) return Thumb.END;
 
@@ -725,7 +674,9 @@ public class SpanlyDial extends BaseSpanly {
                 activeThumb = Thumb.END;
                 if (dragChangeListener != null) {
                     dragChangeListener.onDragStop(Thumb.START);
-                    dragChangeListener.onDragStart(Thumb.END);
+                    if (!dragChangeListener.onDragStart(Thumb.END)) {
+                        activeThumb = Thumb.NONE;
+                    }
                 }
             } else {
                 updateSpan(minutes, currentEndMinutes, true);
@@ -737,23 +688,17 @@ public class SpanlyDial extends BaseSpanly {
                 activeThumb = Thumb.START;
                 if (dragChangeListener != null) {
                     dragChangeListener.onDragStop(Thumb.END);
-                    dragChangeListener.onDragStart(Thumb.START);
+                    if (!dragChangeListener.onDragStart(Thumb.START)) {
+                        activeThumb = Thumb.NONE;
+                    }
                 }
             } else {
                 updateSpan(currentStartMinutes, minutes, false);
             }
         }
         int newMinutes = (activeThumb == Thumb.START) ? currentStartMinutes : currentEndMinutes;
-        if (prevMinutes != newMinutes) {
+        if (activeThumb != Thumb.NONE && prevMinutes != newMinutes) {
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-        }
-    }
-
-    private void announceSpan() {
-        if (accessibilityManager != null && accessibilityManager.isTouchExplorationEnabled()) {
-            String start = TimeUtils.formatDisplayTime(currentStartMinutes, is24HourFormat, getContext().getString(R.string.tss_am), getContext().getString(R.string.tss_pm));
-            String end = TimeUtils.formatDisplayTime(currentEndMinutes, is24HourFormat, getContext().getString(R.string.tss_am), getContext().getString(R.string.tss_pm));
-            announceForAccessibility(getContext().getString(isOvernight() ? R.string.tss_accessibility_span_overnight_selected : R.string.tss_accessibility_span_selected, start, end));
         }
     }
 

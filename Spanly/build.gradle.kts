@@ -204,7 +204,8 @@ tasks.register<JacocoReport>("jacocoTestReport") {
 }
 
 dependencies {
-    implementation(libs.appcompat)
+    implementation(libs.androidx.core)
+    implementation(libs.androidx.annotation)
 
     // Unit Testing
     testImplementation(libs.junit)
@@ -214,6 +215,7 @@ dependencies {
     testImplementation(libs.androidx.test.core)
 
     // Android Instrumentation Testing
+    androidTestImplementation(libs.appcompat)
     androidTestImplementation(libs.ext.junit)
     androidTestImplementation(libs.espresso.core)
 }

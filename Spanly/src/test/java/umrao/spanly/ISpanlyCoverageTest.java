@@ -32,6 +32,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Parcelable;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.accessibility.AccessibilityManager;
@@ -694,5 +695,127 @@ public class ISpanlyCoverageTest {
         downStart.recycle();
         movePastEnd.recycle();
         upCrossover.recycle();
+    }
+
+    @Test
+    public void testRuntimePaintAndLayoutSync() {
+        SpanlyDial dial = new SpanlyDial(context);
+        dial.measure(View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY));
+        dial.layout(0, 0, 800, 800);
+
+        dial.setTrackColor(Color.LTGRAY);
+        dial.setSpanColor(Color.CYAN);
+        dial.setThumbFillColor(Color.WHITE);
+        dial.setThumbStrokeColor(Color.BLACK);
+        dial.setThumbElevation(0f);
+        dial.setHourTickColor(Color.BLUE);
+        dial.setMinuteTickColor(Color.GRAY);
+        dial.setTickLabelColor(Color.RED);
+        dial.setSpanTextColor(Color.GREEN);
+        dial.setSpanTextFormat("%1$s - %2$s");
+        dial.set24HourFormat(false);
+        assertFalse(dial.is24HourFormat());
+        String[] dialLines = dial.getCachedSpanTextLines();
+        assertNotNull(dialLines);
+        assertTrue(dialLines[0].contains("-"));
+
+        Bitmap dialBmp = Bitmap.createBitmap(800, 800, Bitmap.Config.ARGB_8888);
+        dial.draw(new Canvas(dialBmp));
+
+        SpanlySlider slider = new SpanlySlider(context);
+        slider.setShowTickLabels(false);
+        slider.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(250, View.MeasureSpec.EXACTLY));
+        slider.layout(0, 0, 1000, 250);
+
+        slider.setShowTickLabels(true);
+        slider.set24HourFormat(false);
+        slider.setSpanTextFormat("%1$s to %2$s");
+        slider.setThumbElevation(0f);
+        slider.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(250, View.MeasureSpec.EXACTLY));
+        slider.layout(0, 0, 1000, 250);
+
+        Bitmap sliderBmp = Bitmap.createBitmap(1000, 250, Bitmap.Config.ARGB_8888);
+        slider.draw(new Canvas(sliderBmp));
+    }
+
+    @Test
+    public void testDialMeasureUnspecifiedWidth() {
+        SpanlyDial dial = new SpanlyDial(context);
+        dial.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        assertTrue(dial.getMeasuredWidth() > 0);
+        assertTrue(dial.getMeasuredHeight() > 0);
+    }
+
+    @Test
+    public void testSliderOvernightDragAndRightEdgeClamp() {
+        SpanlySlider slider = new SpanlySlider(context);
+        slider.setThumbMinuteStep(15);
+        slider.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY));
+        slider.layout(0, 0, 1000, 300);
+        float thumbY = slider.getTrackCenterY();
+
+        // 1. With overnight allowed, dragging END thumb before START creates an overnight span
+        slider.setOvernightSpanAllowed(true);
+        slider.setSpanInMinutes(600, 900);
+        float endX = slider.getPaddingLeft() + slider.getThumbRadius()
+                + (900f / 1440f) * (1000f - 2 * slider.getThumbRadius());
+        float beforeStartX = slider.getPaddingLeft() + slider.getThumbRadius()
+                + (120f / 1440f) * (1000f - 2 * slider.getThumbRadius());
+
+        MotionEvent down1 = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, endX, thumbY, 0);
+        assertTrue(slider.onTouchEvent(down1));
+        MotionEvent move1 = MotionEvent.obtain(0, 50, MotionEvent.ACTION_MOVE, beforeStartX, thumbY, 0);
+        assertTrue(slider.onTouchEvent(move1));
+        MotionEvent up1 = MotionEvent.obtain(0, 100, MotionEvent.ACTION_UP, beforeStartX, thumbY, 0);
+        assertTrue(slider.onTouchEvent(up1));
+        assertTrue("Overnight drag should allow end < start", slider.isOvernight());
+        assertEquals(600, slider.getSpanStartInMinutes());
+        down1.recycle();
+        move1.recycle();
+        up1.recycle();
+
+        // 2. With overnight disallowed, dragging END thumb to right edge clamps instead of wrapping to 0
+        slider.setOvernightSpanAllowed(false);
+        slider.setSpanInMinutes(600, 1380);
+        float nearEndX = slider.getPaddingLeft() + slider.getThumbRadius()
+                + (1380f / 1440f) * (1000f - 2 * slider.getThumbRadius());
+        MotionEvent down2 = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, nearEndX, thumbY, 0);
+        assertTrue(slider.onTouchEvent(down2));
+        MotionEvent moveEdge = MotionEvent.obtain(0, 50, MotionEvent.ACTION_MOVE, 1000f, thumbY, 0);
+        assertTrue(slider.onTouchEvent(moveEdge));
+        MotionEvent upEdge = MotionEvent.obtain(0, 100, MotionEvent.ACTION_UP, 1000f, thumbY, 0);
+        assertTrue(slider.onTouchEvent(upEdge));
+        assertFalse("Must not become overnight", slider.isOvernight());
+        assertEquals(600, slider.getSpanStartInMinutes());
+        assertTrue("End must clamp near end of day instead of wrapping to 0", slider.getSpanEndInMinutes() >= 1425);
+        down2.recycle();
+        moveEdge.recycle();
+        upEdge.recycle();
+    }
+
+    @Test
+    public void testKeyboardDpadNavigation() {
+        SpanlySlider slider = new SpanlySlider(context);
+        slider.setThumbMinuteStep(15);
+        slider.setSpanInMinutes(600, 900);
+
+        ISpanly.OnSpanChangeListener listener = mock(ISpanly.OnSpanChangeListener.class);
+        slider.setOnSpanChangeListener(listener);
+
+        assertTrue(slider.onKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)));
+        assertEquals(615, slider.getSpanStartInMinutes());
+        assertEquals(915, slider.getSpanEndInMinutes());
+
+        assertTrue(slider.onKeyDown(KeyEvent.KEYCODE_DPAD_LEFT, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT)));
+        assertEquals(600, slider.getSpanStartInMinutes());
+        assertEquals(900, slider.getSpanEndInMinutes());
+
+        verify(listener).onInteractionFinished(615, 915, false);
+        verify(listener).onInteractionFinished(600, 900, false);
     }
 }

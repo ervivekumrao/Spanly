@@ -83,7 +83,10 @@ public class SpanlyStateController implements Serializable {
     }
 
     public void setMinDurationMinutes(int minDurationMinutes) {
-        this.minDurationMinutes = Math.max(0, minDurationMinutes);
+        this.minDurationMinutes = Math.max(0, Math.min(minDurationMinutes, ISpanly.MINUTES_IN_DAY));
+        if (this.maxDurationMinutes < this.minDurationMinutes) {
+            this.maxDurationMinutes = this.minDurationMinutes;
+        }
         updateSpan(startMinutes, endMinutes, true);
     }
 
@@ -92,7 +95,10 @@ public class SpanlyStateController implements Serializable {
     }
 
     public void setMaxDurationMinutes(int maxDurationMinutes) {
-        this.maxDurationMinutes = Math.min(ISpanly.MINUTES_IN_DAY, maxDurationMinutes);
+        this.maxDurationMinutes = Math.max(0, Math.min(ISpanly.MINUTES_IN_DAY, maxDurationMinutes));
+        if (this.minDurationMinutes > this.maxDurationMinutes) {
+            this.minDurationMinutes = this.maxDurationMinutes;
+        }
         updateSpan(startMinutes, endMinutes, true);
     }
 
@@ -113,6 +119,39 @@ public class SpanlyStateController implements Serializable {
         this.isOvernightSpanAllowed = allowed;
         if (!allowed && isOvernight()) {
             updateSpan(startMinutes, startMinutes, true);
+        }
+    }
+
+    /**
+     * Atomically configures all constraints and the initial/restored span without triggering
+     * intermediate listener notifications.
+     */
+    public void configure(
+            boolean overnightAllowed,
+            boolean is24HourFormat,
+            int minDurationMinutes,
+            int maxDurationMinutes,
+            int thumbMinuteStep,
+            int startMinutes,
+            int endMinutes,
+            boolean notifyListener) {
+        this.isOvernightSpanAllowed = overnightAllowed;
+        this.is24HourFormat = is24HourFormat;
+        this.minDurationMinutes = Math.max(0, Math.min(minDurationMinutes, ISpanly.MINUTES_IN_DAY));
+        this.maxDurationMinutes = Math.max(this.minDurationMinutes, Math.min(ISpanly.MINUTES_IN_DAY, maxDurationMinutes));
+        this.thumbMinuteStep = Math.max(1, thumbMinuteStep);
+
+        StateChangeListener savedListener = this.changeListener;
+        if (!notifyListener) {
+            this.changeListener = null;
+        }
+        try {
+            updateSpan(
+                    TimeUtils.snapToStep(startMinutes, this.thumbMinuteStep),
+                    TimeUtils.snapToStep(endMinutes, this.thumbMinuteStep),
+                    true);
+        } finally {
+            this.changeListener = savedListener;
         }
     }
 
@@ -152,19 +191,24 @@ public class SpanlyStateController implements Serializable {
     public void shiftSpan(int minuteDelta) {
         if (minuteDelta == 0) return;
         int duration = getDurationInMinutes();
-        int newStart = (startMinutes + minuteDelta + ISpanly.MINUTES_IN_DAY) % ISpanly.MINUTES_IN_DAY;
-        int newEnd = (endMinutes + minuteDelta + ISpanly.MINUTES_IN_DAY) % ISpanly.MINUTES_IN_DAY;
+        int newStart;
+        int newEnd;
 
         if (!isOvernightSpanAllowed) {
-            if (newStart + duration > ISpanly.MINUTES_IN_DAY) {
-                newStart = ISpanly.MINUTES_IN_DAY - duration;
-                newEnd = ISpanly.MINUTES_IN_DAY;
-            } else if (newStart < 0) {
+            int maxEnd = ISpanly.MINUTES_IN_DAY - 1;
+            int clampedDuration = Math.min(duration, maxEnd);
+            int rawStart = startMinutes + minuteDelta;
+            if (rawStart < 0) {
                 newStart = 0;
-                newEnd = duration;
+            } else if (rawStart + clampedDuration > maxEnd) {
+                newStart = maxEnd - clampedDuration;
             } else {
-                newEnd = newStart + duration;
+                newStart = rawStart;
             }
+            newEnd = newStart + clampedDuration;
+        } else {
+            newStart = ((startMinutes + minuteDelta) % ISpanly.MINUTES_IN_DAY + ISpanly.MINUTES_IN_DAY) % ISpanly.MINUTES_IN_DAY;
+            newEnd = ((endMinutes + minuteDelta) % ISpanly.MINUTES_IN_DAY + ISpanly.MINUTES_IN_DAY) % ISpanly.MINUTES_IN_DAY;
         }
 
         if (this.startMinutes != newStart || this.endMinutes != newEnd) {

@@ -400,6 +400,7 @@ public class ISpanlyTest {
         assertEquals(20 * 60, linearSelector.getSpanEndInMinutes());
         assertEquals(0xFF333333, linearSelector.getSpanTextColor());
         assertEquals(0xFF333333, linearSelector.getTickLabelColor());
+        assertFalse(linearSelector.isOvernightSpanAllowed());
     }
 
     @Test
@@ -420,6 +421,9 @@ public class ISpanlyTest {
         Context context = ApplicationProvider.getApplicationContext();
         SpanlyDial original = new SpanlyDial(context);
         original.setSpanInMinutes(480, 960);
+        original.setSpanGradientColors(new int[]{Color.RED, Color.BLUE});
+        original.addBlockedInterval(600, 660, Color.GRAY);
+        original.addBlockedInterval(1380, 60, Color.DKGRAY);
 
         android.os.Parcelable savedState = original.onSaveInstanceState();
         assertNotNull(savedState);
@@ -429,5 +433,24 @@ public class ISpanlyTest {
 
         assertEquals(480, restored.getSpanStartInMinutes());
         assertEquals(960, restored.getSpanEndInMinutes());
+        assertNotNull(restored.getSpanGradientColors());
+        assertEquals(2, restored.getSpanGradientColors().length);
+        assertEquals(Color.RED, restored.getSpanGradientColors()[0]);
+        assertEquals(Color.BLUE, restored.getSpanGradientColors()[1]);
+        assertEquals(2, restored.getBlockedIntervals().size());
+        assertEquals(600, restored.getBlockedIntervals().get(0).getStartMinutes());
+        assertEquals(660, restored.getBlockedIntervals().get(0).getEndMinutes());
+        assertEquals(Color.GRAY, restored.getBlockedIntervals().get(0).getColor());
+        assertTrue(restored.getBlockedIntervals().get(1).isOvernight());
+    }
+
+    @Test
+    public void testSetOnSpanChangeListenerNullable() {
+        ISpanly.OnSpanChangeListener listener = mock(ISpanly.OnSpanChangeListener.class);
+        circularSelector.setOnSpanChangeListener(listener);
+        assertNotNull(circularSelector.getOnSpanChangeListener());
+        circularSelector.setOnSpanChangeListener(null);
+        org.junit.Assert.assertNull(circularSelector.getOnSpanChangeListener());
+        circularSelector.setSpanInMinutes(300, 600);
     }
 }

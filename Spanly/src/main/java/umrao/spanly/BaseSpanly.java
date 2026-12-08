@@ -17,19 +17,31 @@
 package umrao.spanly;
 
 import android.content.Context;
+import android.content.res.TypedArray;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Parcelable;
 import android.util.AttributeSet;
 import android.util.TypedValue;
+import android.view.KeyEvent;
 import android.view.View;
+import android.view.accessibility.AccessibilityManager;
+import android.view.accessibility.AccessibilityNodeInfo;
 
 import androidx.annotation.ColorInt;
 import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.drawable.DrawableCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 
 /**
  * Base class for time span selectors containing shared logic and attributes.
@@ -51,6 +63,10 @@ public abstract class BaseSpanly extends View implements ISpanly {
     private static final String KEY_SPAN_TEXT_FORMAT = "span_text_format";
     private static final String KEY_SPAN_TEXT_POSITION = "span_text_position";
     private static final String KEY_SPAN_DRAGGING_ALLOWED = "span_dragging_allowed";
+    private static final String KEY_SPAN_GRADIENT_COLORS = "span_gradient_colors";
+    private static final String KEY_BLOCKED_STARTS = "blocked_starts";
+    private static final String KEY_BLOCKED_ENDS = "blocked_ends";
+    private static final String KEY_BLOCKED_COLORS = "blocked_colors";
 
     @Nullable
     protected String[] cachedSpanTextLines;
@@ -128,6 +144,13 @@ public abstract class BaseSpanly extends View implements ISpanly {
     protected Drawable startThumbDrawable;
     @Nullable
     protected Drawable endThumbDrawable;
+    @Nullable
+    private Drawable preparedStartThumbDrawable;
+    @Nullable
+    private Drawable preparedEndThumbDrawable;
+
+    @Nullable
+    protected AccessibilityManager accessibilityManager;
 
     protected final SpanlyStateController stateController = new SpanlyStateController();
 
@@ -141,6 +164,10 @@ public abstract class BaseSpanly extends View implements ISpanly {
 
     public BaseSpanly(Context context, @Nullable AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
+        try {
+            accessibilityManager = (AccessibilityManager) context.getSystemService(Context.ACCESSIBILITY_SERVICE);
+        } catch (Throwable ignored) {
+        }
         stateController.setStateChangeListener((startChanged, endChanged, durationChanged) -> {
             this.currentStartMinutes = stateController.getStartMinutes();
             this.currentEndMinutes = stateController.getEndMinutes();
@@ -270,10 +297,10 @@ public abstract class BaseSpanly extends View implements ISpanly {
     /**
      * Set the listener to be notified when the time span changes.
      *
-     * @param listener The listener to set.
+     * @param listener The listener to set, or null to clear.
      */
     @Override
-    public void setOnSpanChangeListener(@NonNull OnSpanChangeListener listener) {
+    public void setOnSpanChangeListener(@Nullable OnSpanChangeListener listener) {
         this.spanChangeListener = listener;
     }
 
@@ -466,8 +493,9 @@ public abstract class BaseSpanly extends View implements ISpanly {
      */
     @Override
     public void setMinDurationMinutes(int minutes) {
-        this.minDurationMinutes = Math.max(0, minutes);
         stateController.setMinDurationMinutes(minutes);
+        this.minDurationMinutes = stateController.getMinDurationMinutes();
+        this.maxDurationMinutes = stateController.getMaxDurationMinutes();
         this.currentStartMinutes = stateController.getStartMinutes();
         this.currentEndMinutes = stateController.getEndMinutes();
     }
@@ -489,8 +517,9 @@ public abstract class BaseSpanly extends View implements ISpanly {
      */
     @Override
     public void setMaxDurationMinutes(int minutes) {
-        this.maxDurationMinutes = Math.min(MINUTES_IN_DAY, minutes);
         stateController.setMaxDurationMinutes(minutes);
+        this.minDurationMinutes = stateController.getMinDurationMinutes();
+        this.maxDurationMinutes = stateController.getMaxDurationMinutes();
         this.currentStartMinutes = stateController.getStartMinutes();
         this.currentEndMinutes = stateController.getEndMinutes();
     }
@@ -561,6 +590,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     public void setAccentColor(@ColorInt int color) {
         this.spanColor = color;
         this.thumbFillColor = color;
+        onPaintConfigChanged();
         invalidate();
     }
 
@@ -583,6 +613,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setTrackColor(@ColorInt int color) {
         this.trackColor = color;
+        onPaintConfigChanged();
         invalidate();
     }
 
@@ -628,6 +659,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     public void showSpanText(boolean showSpanText) {
         this.isSpanTextShown = showSpanText;
         updateCachedSpanText();
+        onLayoutConfigChanged();
         requestLayout();
         invalidate();
     }
@@ -640,6 +672,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setSpanTextColor(@ColorInt int color) {
         this.spanTextColor = color;
+        onPaintConfigChanged();
         invalidate();
     }
 
@@ -662,6 +695,8 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setSpanTextSize(float size) {
         this.spanTextSize = sp(size);
+        onPaintConfigChanged();
+        onLayoutConfigChanged();
         requestLayout();
         invalidate();
     }
@@ -684,6 +719,8 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setSpanTextStyle(int style) {
         this.spanTextStyle = style;
+        onPaintConfigChanged();
+        onLayoutConfigChanged();
         requestLayout();
         invalidate();
     }
@@ -707,6 +744,8 @@ public abstract class BaseSpanly extends View implements ISpanly {
     public void setSpanTextFormat(String format) {
         this.spanTextFormat = format != null ? format : DEFAULT_SPAN_TEXT_FORMAT;
         updateCachedSpanText();
+        onLayoutConfigChanged();
+        requestLayout();
         invalidate();
     }
 
@@ -728,6 +767,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setSpanTextPosition(@NonNull SpanTextPosition position) {
         this.spanTextPosition = position;
+        onLayoutConfigChanged();
         requestLayout();
         invalidate();
     }
@@ -751,6 +791,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setSpanColor(@ColorInt int color) {
         this.spanColor = color;
+        onPaintConfigChanged();
         invalidate();
     }
 
@@ -773,6 +814,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setThumbShadowColor(@ColorInt int color) {
         this.thumbShadowColor = color;
+        onPaintConfigChanged();
         invalidate();
     }
 
@@ -795,6 +837,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setThumbShadowDx(float dx) {
         this.thumbShadowDx = dp(dx);
+        onPaintConfigChanged();
         invalidate();
     }
 
@@ -816,6 +859,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setThumbShadowDy(float dy) {
         this.thumbShadowDy = dp(dy);
+        onPaintConfigChanged();
         invalidate();
     }
 
@@ -837,6 +881,9 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setThumbElevation(float thumbElevation) {
         this.thumbElevation = dp(thumbElevation);
+        onPaintConfigChanged();
+        onLayoutConfigChanged();
+        requestLayout();
         invalidate();
     }
 
@@ -864,6 +911,9 @@ public abstract class BaseSpanly extends View implements ISpanly {
         this.thumbShadowDy = dp(dyDp);
         this.thumbElevation = dp(thumbElevation);
         this.thumbShadowColor = color;
+        onPaintConfigChanged();
+        onLayoutConfigChanged();
+        requestLayout();
         invalidate();
     }
 
@@ -885,6 +935,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setStartThumbDrawable(@Nullable Drawable drawable) {
         this.startThumbDrawable = drawable;
+        refreshPreparedThumbDrawables();
         invalidate();
     }
 
@@ -927,6 +978,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setEndThumbDrawable(@Nullable Drawable drawable) {
         this.endThumbDrawable = drawable;
+        refreshPreparedThumbDrawables();
         invalidate();
     }
 
@@ -961,6 +1013,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     public void setThumbDrawables(@Nullable Drawable startDrawable, @Nullable Drawable endDrawable) {
         this.startThumbDrawable = startDrawable;
         this.endThumbDrawable = endDrawable;
+        refreshPreparedThumbDrawables();
         invalidate();
     }
 
@@ -983,6 +1036,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setStartThumbDrawableTintColor(@ColorInt int color) {
         this.startThumbDrawableTintColor = color;
+        refreshPreparedThumbDrawables();
         invalidate();
     }
 
@@ -1005,6 +1059,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setEndThumbDrawableTintColor(@ColorInt int color) {
         this.endThumbDrawableTintColor = color;
+        refreshPreparedThumbDrawables();
         invalidate();
     }
 
@@ -1027,6 +1082,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setThumbRadius(float radius) {
         this.thumbRadius = dp(radius);
+        onLayoutConfigChanged();
         requestLayout();
         invalidate();
     }
@@ -1070,6 +1126,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setThumbFillColor(@ColorInt int color) {
         this.thumbFillColor = color;
+        onPaintConfigChanged();
         invalidate();
     }
 
@@ -1092,6 +1149,9 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setThumbStrokeWidth(float width) {
         this.thumbStrokeWidth = dp(width);
+        onPaintConfigChanged();
+        onLayoutConfigChanged();
+        requestLayout();
         invalidate();
     }
 
@@ -1113,6 +1173,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setThumbStrokeColor(@ColorInt int color) {
         this.thumbStrokeColor = color;
+        onPaintConfigChanged();
         invalidate();
     }
 
@@ -1145,6 +1206,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setShowTicks(boolean showTicks) {
         this.showTicks = showTicks;
+        onLayoutConfigChanged();
         requestLayout();
         invalidate();
     }
@@ -1167,6 +1229,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setShowTickLabels(boolean show) {
         this.showTickLabels = show;
+        onLayoutConfigChanged();
         requestLayout();
         invalidate();
     }
@@ -1189,6 +1252,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setTickDistanceFromTrack(float distance) {
         this.tickDistanceFromTrack = dp(distance);
+        onLayoutConfigChanged();
         requestLayout();
         invalidate();
     }
@@ -1211,6 +1275,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setTickLabelDistanceFromTick(float distance) {
         this.tickLabelDistanceFromTick = dp(distance);
+        onLayoutConfigChanged();
         requestLayout();
         invalidate();
     }
@@ -1223,6 +1288,8 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setTickLabelStyle(int style) {
         this.tickLabelStyle = style;
+        onPaintConfigChanged();
+        onLayoutConfigChanged();
         requestLayout();
         invalidate();
     }
@@ -1245,6 +1312,8 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setTickLabelSize(float size) {
         this.tickLabelSize = sp(size);
+        onPaintConfigChanged();
+        onLayoutConfigChanged();
         requestLayout();
         invalidate();
     }
@@ -1277,6 +1346,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void showAmPmLabels(boolean show) {
         this.showAmPmLabels = show;
+        onLayoutConfigChanged();
         requestLayout();
         invalidate();
     }
@@ -1401,6 +1471,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setHourTickHeight(float height) {
         this.hourTickHeight = dp(height);
+        onLayoutConfigChanged();
         requestLayout();
         invalidate();
     }
@@ -1423,6 +1494,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setMinuteTickHeight(float height) {
         this.minuteTickHeight = dp(height);
+        onLayoutConfigChanged();
         requestLayout();
         invalidate();
     }
@@ -1447,6 +1519,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     public void setTicksHeight(float hourTickHeight, float minuteTickHeight) {
         this.hourTickHeight = dp(hourTickHeight);
         this.minuteTickHeight = dp(minuteTickHeight);
+        onLayoutConfigChanged();
         requestLayout();
         invalidate();
     }
@@ -1459,6 +1532,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setTickLabelColor(@ColorInt int color) {
         this.tickLabelColor = color;
+        onPaintConfigChanged();
         invalidate();
     }
 
@@ -1481,6 +1555,7 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setTickEdgeStyle(TickEdgeStyle style) {
         this.tickEdgeStyle = style;
+        onPaintConfigChanged();
         invalidate();
     }
 
@@ -1503,6 +1578,8 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void setTrackWidth(float width) {
         this.trackWidth = dp(width);
+        onPaintConfigChanged();
+        onLayoutConfigChanged();
         requestLayout();
         invalidate();
     }
@@ -1533,7 +1610,9 @@ public abstract class BaseSpanly extends View implements ISpanly {
     @Override
     public void set24HourFormat(boolean is24HourFormat) {
         this.is24HourFormat = is24HourFormat;
+        stateController.set24HourFormat(is24HourFormat);
         updateCachedSpanText();
+        onLayoutConfigChanged();
         requestLayout();
         invalidate();
     }
@@ -1619,6 +1698,123 @@ public abstract class BaseSpanly extends View implements ISpanly {
         return java.util.Collections.unmodifiableList(blockedIntervals);
     }
 
+    protected void onPaintConfigChanged() {
+        // Overridden by subclasses to synchronize Paint properties after runtime setter calls
+    }
+
+    protected void onLayoutConfigChanged() {
+        // Overridden by subclasses to recalculate cached geometry/layout after runtime setter calls
+    }
+
+    protected int parseTimeFromAttributes(TypedArray a, int minutesAttr, int timeStrAttr, int defaultMinutes) {
+        int minutes = a.getInt(minutesAttr, defaultMinutes);
+        String timeStr = a.getString(timeStrAttr);
+        if (timeStr != null) {
+            try {
+                minutes = TimeUtils.convertTimeToMinutes(timeStr);
+            } catch (Exception e) {
+                android.util.Log.w("TimeSpanSelector", "Failed to parse XML time: " + timeStr, e);
+            }
+        }
+        return TimeUtils.snapToStep(minutes, thumbMinuteStep);
+    }
+
+    protected void refreshPreparedThumbDrawables() {
+        preparedStartThumbDrawable = prepareThumbDrawable(startThumbDrawable, startThumbDrawableTintColor);
+        preparedEndThumbDrawable = prepareThumbDrawable(endThumbDrawable, endThumbDrawableTintColor);
+    }
+
+    @Nullable
+    private static Drawable prepareThumbDrawable(@Nullable Drawable rawDrawable, @ColorInt int tintColor) {
+        if (rawDrawable == null) return null;
+        Drawable mutated = rawDrawable.mutate();
+        if (tintColor != Color.TRANSPARENT) {
+            mutated.setColorFilter(new PorterDuffColorFilter(tintColor, PorterDuff.Mode.SRC_IN));
+        } else {
+            mutated.clearColorFilter();
+            DrawableCompat.setTintList(mutated, null);
+        }
+        return mutated;
+    }
+
+    @Nullable
+    protected Drawable getPreparedStartThumbDrawable() {
+        if (preparedStartThumbDrawable == null && startThumbDrawable != null) {
+            preparedStartThumbDrawable = prepareThumbDrawable(startThumbDrawable, startThumbDrawableTintColor);
+        }
+        return preparedStartThumbDrawable;
+    }
+
+    @Nullable
+    protected Drawable getPreparedEndThumbDrawable() {
+        if (preparedEndThumbDrawable == null && endThumbDrawable != null) {
+            preparedEndThumbDrawable = prepareThumbDrawable(endThumbDrawable, endThumbDrawableTintColor);
+        }
+        return preparedEndThumbDrawable;
+    }
+
+    protected void drawThumbDrawable(@NonNull Canvas canvas, @Nullable Drawable preparedDrawable, float centerX, float centerY, float size) {
+        if (preparedDrawable == null) return;
+        float half = size / 2f;
+        preparedDrawable.setBounds((int) (centerX - half), (int) (centerY - half), (int) (centerX + half), (int) (centerY + half));
+        preparedDrawable.draw(canvas);
+    }
+
+    protected void announceSpan() {
+        String announcement = getAccessibleSpanSummary();
+        ViewCompat.setStateDescription(this, announcement);
+        if (accessibilityManager != null && accessibilityManager.isTouchExplorationEnabled()) {
+            if (Build.VERSION.SDK_INT < 36) {
+                @SuppressWarnings("deprecation")
+                Runnable legacyAnnounce = () -> announceForAccessibility(announcement);
+                legacyAnnounce.run();
+            }
+        }
+    }
+
+    @NonNull
+    protected String getAccessibleSpanSummary() {
+        String am = getContext().getString(R.string.tss_am);
+        String pm = getContext().getString(R.string.tss_pm);
+        String start = TimeUtils.formatDisplayTime(currentStartMinutes, is24HourFormat, am, pm);
+        String end = TimeUtils.formatDisplayTime(currentEndMinutes, is24HourFormat, am, pm);
+        return getContext().getString(
+                isOvernight() ? R.string.tss_accessibility_span_overnight_selected : R.string.tss_accessibility_span_selected,
+                start,
+                end);
+    }
+
+    @Override
+    public void onInitializeAccessibilityNodeInfo(@NonNull AccessibilityNodeInfo info) {
+        super.onInitializeAccessibilityNodeInfo(info);
+        AccessibilityNodeInfoCompat.wrap(info).setStateDescription(getAccessibleSpanSummary());
+    }
+
+    @Override
+    public boolean performClick() {
+        super.performClick();
+        return true;
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (isEnabled() && isSpanDraggingAllowed) {
+            int step = Math.max(1, thumbMinuteStep);
+            if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                shiftSpan(step);
+                announceSpan();
+                notifySpanChanged(true);
+                return true;
+            } else if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                shiftSpan(-step);
+                announceSpan();
+                notifySpanChanged(true);
+                return true;
+            }
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
     @Nullable
     @Override
     protected Parcelable onSaveInstanceState() {
@@ -1638,6 +1834,24 @@ public abstract class BaseSpanly extends View implements ISpanly {
         bundle.putString(KEY_SPAN_TEXT_FORMAT, spanTextFormat);
         bundle.putString(KEY_SPAN_TEXT_POSITION, spanTextPosition.name());
         bundle.putBoolean(KEY_SPAN_DRAGGING_ALLOWED, isSpanDraggingAllowed);
+        if (spanGradientColors != null) {
+            bundle.putIntArray(KEY_SPAN_GRADIENT_COLORS, spanGradientColors);
+        }
+        if (!blockedIntervals.isEmpty()) {
+            int count = blockedIntervals.size();
+            int[] starts = new int[count];
+            int[] ends = new int[count];
+            int[] colors = new int[count];
+            for (int i = 0; i < count; i++) {
+                BlockedInterval b = blockedIntervals.get(i);
+                starts[i] = b.getStartMinutes();
+                ends[i] = b.getEndMinutes();
+                colors[i] = b.getColor();
+            }
+            bundle.putIntArray(KEY_BLOCKED_STARTS, starts);
+            bundle.putIntArray(KEY_BLOCKED_ENDS, ends);
+            bundle.putIntArray(KEY_BLOCKED_COLORS, colors);
+        }
         return bundle;
     }
 
@@ -1665,8 +1879,22 @@ public abstract class BaseSpanly extends View implements ISpanly {
                 }
             }
             isSpanDraggingAllowed = bundle.getBoolean(KEY_SPAN_DRAGGING_ALLOWED, isSpanDraggingAllowed);
+            spanGradientColors = bundle.getIntArray(KEY_SPAN_GRADIENT_COLORS);
+            int[] starts = bundle.getIntArray(KEY_BLOCKED_STARTS);
+            int[] ends = bundle.getIntArray(KEY_BLOCKED_ENDS);
+            int[] colors = bundle.getIntArray(KEY_BLOCKED_COLORS);
+            blockedIntervals.clear();
+            if (starts != null && ends != null && colors != null) {
+                int count = Math.min(starts.length, Math.min(ends.length, colors.length));
+                for (int i = 0; i < count; i++) {
+                    blockedIntervals.add(new BlockedInterval(starts[i], ends[i], colors[i]));
+                }
+            }
             syncStateController();
             updateCachedSpanText();
+            onPaintConfigChanged();
+            onSpanGradientChanged();
+            onLayoutConfigChanged();
             super.onRestoreInstanceState(bundle.getParcelable(KEY_SUPER_STATE));
             invalidate();
             requestLayout();
@@ -1676,12 +1904,18 @@ public abstract class BaseSpanly extends View implements ISpanly {
     }
 
     public void syncStateController() {
-        stateController.setOvernightSpanAllowed(isOvernightSpanAllowed);
-        stateController.set24HourFormat(is24HourFormat);
-        stateController.setMinDurationMinutes(minDurationMinutes);
-        stateController.setMaxDurationMinutes(maxDurationMinutes);
-        stateController.setThumbMinuteStep(thumbMinuteStep);
-        stateController.setSpanInMinutes(currentStartMinutes, currentEndMinutes);
+        stateController.configure(
+                isOvernightSpanAllowed,
+                is24HourFormat,
+                minDurationMinutes,
+                maxDurationMinutes,
+                thumbMinuteStep,
+                currentStartMinutes,
+                currentEndMinutes,
+                false);
+        this.minDurationMinutes = stateController.getMinDurationMinutes();
+        this.maxDurationMinutes = stateController.getMaxDurationMinutes();
+        this.thumbMinuteStep = stateController.getThumbMinuteStep();
         this.currentStartMinutes = stateController.getStartMinutes();
         this.currentEndMinutes = stateController.getEndMinutes();
     }

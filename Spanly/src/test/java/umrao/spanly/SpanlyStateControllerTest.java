@@ -117,4 +117,46 @@ public class SpanlyStateControllerTest {
         assertEquals(540, controller.getStartMinutes());
         assertEquals(1080, controller.getEndMinutes());
     }
+
+    @Test
+    public void testMinMaxDurationMutualClamping() {
+        controller.setMaxDurationMinutes(120);
+        controller.setMinDurationMinutes(240);
+        assertEquals(240, controller.getMinDurationMinutes());
+        assertEquals(240, controller.getMaxDurationMinutes());
+
+        controller.setMaxDurationMinutes(60);
+        assertEquals(60, controller.getMinDurationMinutes());
+        assertEquals(60, controller.getMaxDurationMinutes());
+    }
+
+    @Test
+    public void testShiftSpanNonOvernightBounds() {
+        controller.setOvernightSpanAllowed(false);
+        controller.setThumbMinuteStep(1);
+        controller.setSpanInMinutes(120, 240);
+
+        controller.shiftSpan(-300);
+        assertEquals(0, controller.getStartMinutes());
+        assertEquals(120, controller.getEndMinutes());
+
+        controller.setSpanInMinutes(1260, 1380); // 21:00 to 23:00
+        controller.shiftSpan(300);
+        assertEquals(ISpanly.MINUTES_IN_DAY - 1 - 120, controller.getStartMinutes());
+        assertEquals(ISpanly.MINUTES_IN_DAY - 1, controller.getEndMinutes());
+        assertEquals(120, controller.getDurationInMinutes());
+    }
+
+    @Test
+    public void testConfigureWithoutNotifyingListeners() {
+        stateChangedCalled = false;
+        controller.configure(false, false, 60, 720, 15, 300, 900, false);
+        assertFalse(stateChangedCalled);
+        assertEquals(300, controller.getStartMinutes());
+        assertEquals(900, controller.getEndMinutes());
+        assertFalse(controller.is24HourFormat());
+        assertFalse(controller.isOvernightSpanAllowed());
+        assertEquals(60, controller.getMinDurationMinutes());
+        assertEquals(720, controller.getMaxDurationMinutes());
+    }
 }

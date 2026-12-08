@@ -70,6 +70,7 @@
         android:layout_height="wrap_content"
         app:tss_spanStartTime="08:00"
         app:tss_spanEndTime="20:00"
-        app:tss_textColor="#333333" />
+        app:tss_textColor="#333333"
+        app:tss_allowOvernightSpan="false" />
 
 </LinearLayout>

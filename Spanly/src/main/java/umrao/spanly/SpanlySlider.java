@@ -19,10 +19,9 @@ package umrao.spanly;
 import android.content.Context;
 import android.content.res.TypedArray;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
-import android.graphics.PorterDuff;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -31,11 +30,9 @@ import android.util.AttributeSet;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.SoundEffectConstants;
-import android.view.accessibility.AccessibilityManager;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.graphics.drawable.DrawableCompat;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -54,13 +51,13 @@ public class SpanlySlider extends BaseSpanly {
     private final Paint blockedPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final RectF trackRect = new RectF();
+    private final Path trackClipPath = new Path();
     private Thumb activeThumb = Thumb.NONE;
     private int lastSpanDragMinutes = 0;
     private boolean isThumbAmbiguous = false;
     private float downTouchX = 0f;
     private float spanTextY;
     private float tickY;
-    private AccessibilityManager accessibilityManager;
 
     private static class LinearLabelItem {
         final float x;
@@ -97,17 +94,14 @@ public class SpanlySlider extends BaseSpanly {
      * Initializes the view with default values and custom attributes.
      */
     private void init(Context context, @Nullable AttributeSet attrs) {
-        try {
-            accessibilityManager = (AccessibilityManager) context.getSystemService(Context.ACCESSIBILITY_SERVICE);
-        } catch (Throwable ignored) {
-        }
         initializeDefaultValues();
         initializeDefaultColors();
         if (attrs != null) {
             initializeFromAttributes(context, attrs);
         }
+        refreshPreparedThumbDrawables();
         syncStateController();
-        setupPaints();
+        onPaintConfigChanged();
         setFocusable(true);
         setClickable(true);
         try {
@@ -144,9 +138,18 @@ public class SpanlySlider extends BaseSpanly {
     private void initializeFromAttributes(Context context, @NonNull AttributeSet attrs) {
         try (TypedArray a = context.obtainStyledAttributes(attrs, R.styleable.SpanlySlider)) {
             thumbMinuteStep = a.getInt(R.styleable.SpanlySlider_tss_thumbMinuteStep, DEFAULT_THUMB_MINUTE_STEP);
+            isOvernightSpanAllowed = a.getBoolean(R.styleable.SpanlySlider_tss_allowOvernightSpan, isOvernightSpanAllowed);
 
-            currentStartMinutes = getStartTimeFromAttrs(a);
-            currentEndMinutes = getEndTimeFromAttrs(a);
+            currentStartMinutes = parseTimeFromAttributes(
+                    a,
+                    R.styleable.SpanlySlider_tss_spanStartInMinutes,
+                    R.styleable.SpanlySlider_tss_spanStartTime,
+                    currentStartMinutes);
+            currentEndMinutes = parseTimeFromAttributes(
+                    a,
+                    R.styleable.SpanlySlider_tss_spanEndInMinutes,
+                    R.styleable.SpanlySlider_tss_spanEndTime,
+                    currentEndMinutes);
             minDurationMinutes = a.getInt(R.styleable.SpanlySlider_tss_minDurationMinutes, minDurationMinutes);
             maxDurationMinutes = a.getInt(R.styleable.SpanlySlider_tss_maxDurationMinutes, maxDurationMinutes);
 
@@ -189,7 +192,7 @@ public class SpanlySlider extends BaseSpanly {
             isSpanTextShown = a.getBoolean(R.styleable.SpanlySlider_tss_showSpanText, isSpanTextShown);
 
             if (a.hasValue(R.styleable.SpanlySlider_tss_textColor)) {
-                int commonColor = a.getColor(R.styleable.SpanlySlider_tss_textColor, Color.BLACK);
+                int commonColor = a.getColor(R.styleable.SpanlySlider_tss_textColor, android.graphics.Color.BLACK);
                 tickLabelColor = commonColor;
                 spanTextColor = commonColor;
             }
@@ -216,71 +219,52 @@ public class SpanlySlider extends BaseSpanly {
         }
     }
 
-    private int getStartTimeFromAttrs(TypedArray a) {
-        int minutes = a.getInt(R.styleable.SpanlySlider_tss_spanStartInMinutes, currentStartMinutes);
-        String timeStr = a.getString(R.styleable.SpanlySlider_tss_spanStartTime);
-        if (timeStr != null) {
-            try {
-                minutes = TimeUtils.convertTimeToMinutes(timeStr);
-            } catch (Exception e) {
-                android.util.Log.w("TimeSpanSelector", "Failed to parse XML start time: " + timeStr, e);
-            }
-        }
-        return TimeUtils.snapToStep(minutes, thumbMinuteStep);
-    }
-
-    private int getEndTimeFromAttrs(TypedArray a) {
-        int minutes = a.getInt(R.styleable.SpanlySlider_tss_spanEndInMinutes, currentEndMinutes);
-        String timeStr = a.getString(R.styleable.SpanlySlider_tss_spanEndTime);
-        if (timeStr != null) {
-            try {
-                minutes = TimeUtils.convertTimeToMinutes(timeStr);
-            } catch (Exception e) {
-                android.util.Log.w("TimeSpanSelector", "Failed to parse XML end time: " + timeStr, e);
-            }
-        }
-        return TimeUtils.snapToStep(minutes, thumbMinuteStep);
-    }
-
     /**
-     * Initializes and configures Paint objects used for drawing the linear slider.
+     * Synchronizes Paint objects with the current view configuration.
      */
-    private void setupPaints() {
+    @Override
+    protected void onPaintConfigChanged() {
         trackPaint.setStyle(Paint.Style.FILL);
+        trackPaint.setColor(trackColor);
+
         spanPaint.setStyle(Paint.Style.FILL);
+        if (spanGradientColors == null || spanGradientColors.length < 2) {
+            spanPaint.setColor(spanColor);
+        }
+
         thumbPaint.setStyle(Paint.Style.FILL);
         thumbPaint.setColor(thumbFillColor);
         if (thumbElevation > 0) {
             thumbPaint.setShadowLayer(thumbElevation, thumbShadowDx, thumbShadowDy, thumbShadowColor);
+        } else {
+            thumbPaint.clearShadowLayer();
         }
+
         thumbStrokePaint.setStyle(Paint.Style.STROKE);
         thumbStrokePaint.setColor(thumbStrokeColor);
         thumbStrokePaint.setStrokeWidth(thumbStrokeWidth);
+
         tickPaint.setStyle(Paint.Style.STROKE);
         tickPaint.setStrokeCap(tickEdgeStyle == TickEdgeStyle.ROUND ? Paint.Cap.ROUND : Paint.Cap.BUTT);
+
         tickLabelPaint.setColor(tickLabelColor);
         tickLabelPaint.setTextSize(tickLabelSize);
         tickLabelPaint.setTextAlign(Paint.Align.CENTER);
         tickLabelPaint.setTypeface(Typeface.create(Typeface.DEFAULT, tickLabelStyle));
+
         spanTextPaint.setColor(spanTextColor);
         spanTextPaint.setTextSize(spanTextSize);
         spanTextPaint.setTextAlign(Paint.Align.CENTER);
         spanTextPaint.setTypeface(Typeface.create(Typeface.DEFAULT, spanTextStyle));
+
+        blockedPaint.setStyle(Paint.Style.FILL);
     }
 
     @Override
-    public void setSpanTextColor(int color) {
-        super.setSpanTextColor(color);
-        spanTextPaint.setColor(spanTextColor);
-        invalidate();
-    }
-
-    @Override
-    public void setTickLabelColor(int color) {
-        super.setTickLabelColor(color);
-        tickLabelPaint.setColor(tickLabelColor);
-        requestLayout();
-        invalidate();
+    protected void onLayoutConfigChanged() {
+        if (getWidth() > 0 && getHeight() > 0) {
+            updateLayout(getWidth(), getHeight());
+        }
     }
 
     @Override
@@ -332,6 +316,11 @@ public class SpanlySlider extends BaseSpanly {
         float trackCenterY = currentY + coreH / 2f;
         float trackTop = trackCenterY - trackWidth / 2f;
         trackRect.set(getPaddingLeft() + thumbRadius, trackTop, w - getPaddingRight() - thumbRadius, trackTop + trackWidth);
+        trackClipPath.reset();
+        if (trackRect.width() > 0 && trackRect.height() > 0) {
+            float cornerRadius = trackRect.height() / 2f;
+            trackClipPath.addRoundRect(trackRect, cornerRadius, cornerRadius, Path.Direction.CW);
+        }
         currentY += coreH;
 
         if (showTicks) {
@@ -405,20 +394,11 @@ public class SpanlySlider extends BaseSpanly {
         if (!isEnabled()) return false;
         float x = event.getX();
         float y = event.getY();
-        switch (event.getAction()) {
+        switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                activeThumb = getActiveThumb(x, y);
+                isThumbAmbiguous = false;
+                activeThumb = resolveDownThumb(x, y);
                 if (activeThumb != Thumb.NONE) {
-                    float sX = minutesToPosition(currentStartMinutes);
-                    float eX = minutesToPosition(currentEndMinutes);
-                    float touchR = thumbRadius + thumbTouchRadiusPadding;
-                    if (Math.abs(x - sX) <= touchR && Math.abs(x - eX) <= touchR) {
-                        isThumbAmbiguous = true;
-                        downTouchX = x;
-                    } else {
-                        isThumbAmbiguous = false;
-                    }
-
                     if (dragChangeListener != null) {
                         if (!dragChangeListener.onDragStart(activeThumb)) {
                             activeThumb = Thumb.NONE;
@@ -457,7 +437,11 @@ public class SpanlySlider extends BaseSpanly {
                             if (targetThumb != activeThumb) {
                                 if (dragChangeListener != null) {
                                     dragChangeListener.onDragStop(activeThumb);
-                                    dragChangeListener.onDragStart(targetThumb);
+                                    if (!dragChangeListener.onDragStart(targetThumb)) {
+                                        activeThumb = Thumb.NONE;
+                                        isThumbAmbiguous = false;
+                                        return false;
+                                    }
                                 }
                                 activeThumb = targetThumb;
                             }
@@ -472,30 +456,40 @@ public class SpanlySlider extends BaseSpanly {
                     float thumbTargetX = x - touchOffset;
                     int newMin = positionToMinutes(thumbTargetX);
                     newMin = TimeUtils.snapToStep(newMin, thumbMinuteStep);
+                    if (!isOvernightSpanAllowed && newMin >= MINUTES_IN_DAY) {
+                        newMin = Math.max(0, MINUTES_IN_DAY - Math.min(thumbMinuteStep, MINUTES_IN_DAY));
+                        if (newMin >= MINUTES_IN_DAY) {
+                            newMin = MINUTES_IN_DAY - 1;
+                        }
+                    }
                     int prevMin = (activeThumb == Thumb.START) ? currentStartMinutes : currentEndMinutes;
 
                     if (activeThumb == Thumb.START) {
-                        if (!isOvernight() && newMin > currentEndMinutes) {
+                        if (!isOvernightSpanAllowed && newMin > currentEndMinutes) {
                             int oldEnd = currentEndMinutes;
                             updateSpan(oldEnd, newMin, false);
                             activeThumb = Thumb.END;
                             touchOffset = x - minutesToPosition(newMin);
                             if (dragChangeListener != null) {
                                 dragChangeListener.onDragStop(Thumb.START);
-                                dragChangeListener.onDragStart(Thumb.END);
+                                if (!dragChangeListener.onDragStart(Thumb.END)) {
+                                    activeThumb = Thumb.NONE;
+                                }
                             }
                         } else {
                             updateSpan(newMin, currentEndMinutes, true);
                         }
                     } else if (activeThumb == Thumb.END) {
-                        if (!isOvernight() && newMin < currentStartMinutes) {
+                        if (!isOvernightSpanAllowed && newMin < currentStartMinutes) {
                             int oldStart = currentStartMinutes;
                             updateSpan(newMin, oldStart, true);
                             activeThumb = Thumb.START;
                             touchOffset = x - minutesToPosition(newMin);
                             if (dragChangeListener != null) {
                                 dragChangeListener.onDragStop(Thumb.END);
-                                dragChangeListener.onDragStart(Thumb.START);
+                                if (!dragChangeListener.onDragStart(Thumb.START)) {
+                                    activeThumb = Thumb.NONE;
+                                }
                             }
                         } else {
                             updateSpan(currentStartMinutes, newMin, false);
@@ -503,7 +497,7 @@ public class SpanlySlider extends BaseSpanly {
                     }
 
                     int updatedMin = (activeThumb == Thumb.START) ? currentStartMinutes : currentEndMinutes;
-                    if (prevMin != updatedMin) {
+                    if (activeThumb != Thumb.NONE && prevMin != updatedMin) {
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                     }
                     return true;
@@ -527,21 +521,12 @@ public class SpanlySlider extends BaseSpanly {
         return super.onTouchEvent(event);
     }
 
-    private void announceSpan() {
-        if (accessibilityManager != null && accessibilityManager.isTouchExplorationEnabled()) {
-            String start = TimeUtils.formatDisplayTime(currentStartMinutes, is24HourFormat, getContext().getString(R.string.tss_am), getContext().getString(R.string.tss_pm));
-            String end = TimeUtils.formatDisplayTime(currentEndMinutes, is24HourFormat, getContext().getString(R.string.tss_am), getContext().getString(R.string.tss_pm));
-            announceForAccessibility(getContext().getString(isOvernight() ? R.string.tss_accessibility_span_overnight_selected : R.string.tss_accessibility_span_selected, start, end));
-        }
-    }
-
     @Override
     public boolean performClick() {
-        super.performClick();
-        return true;
+        return super.performClick();
     }
 
-    private Thumb getActiveThumb(float x, float y) {
+    private Thumb resolveDownThumb(float x, float y) {
         float sX = minutesToPosition(currentStartMinutes);
         float eX = minutesToPosition(currentEndMinutes);
         float touchR = thumbRadius + thumbTouchRadiusPadding;
@@ -550,6 +535,10 @@ public class SpanlySlider extends BaseSpanly {
 
         if (dStart <= touchR || dEnd <= touchR) {
             if (dStart <= touchR && dEnd <= touchR) {
+                if (Math.abs(sX - eX) <= thumbRadius * 1.5f) {
+                    isThumbAmbiguous = true;
+                    downTouchX = x;
+                }
                 return dStart < dEnd ? Thumb.START : Thumb.END;
             }
             return dStart <= touchR ? Thumb.START : Thumb.END;
@@ -615,11 +604,16 @@ public class SpanlySlider extends BaseSpanly {
         }
         trackPaint.setColor(trackColor);
         canvas.drawRoundRect(trackRect, trackRect.height() / 2, trackRect.height() / 2, trackPaint);
+        if (!trackClipPath.isEmpty()) {
+            canvas.save();
+            canvas.clipPath(trackClipPath);
+        }
         drawBlockedIntervals(canvas);
-        if (showTicks) drawTicks(canvas);
         float sX = minutesToPosition(currentStartMinutes);
         float eX = minutesToPosition(currentEndMinutes);
-        spanPaint.setColor(spanColor);
+        if (spanGradientColors == null || spanGradientColors.length < 2) {
+            spanPaint.setColor(spanColor);
+        }
         if (isOvernight()) {
             float x24 = minutesToPosition(MINUTES_IN_DAY);
             float x0 = minutesToPosition(0);
@@ -628,8 +622,12 @@ public class SpanlySlider extends BaseSpanly {
         } else {
             canvas.drawRect(Math.min(sX, eX), trackRect.top, Math.max(sX, eX), trackRect.bottom, spanPaint);
         }
-        drawSingleThumb(canvas, sX, trackRect.centerY(), startThumbDrawable, startThumbDrawableTintColor);
-        drawSingleThumb(canvas, eX, trackRect.centerY(), endThumbDrawable, endThumbDrawableTintColor);
+        if (!trackClipPath.isEmpty()) {
+            canvas.restore();
+        }
+        if (showTicks) drawTicks(canvas);
+        drawSingleThumb(canvas, sX, trackRect.centerY(), getPreparedStartThumbDrawable());
+        drawSingleThumb(canvas, eX, trackRect.centerY(), getPreparedEndThumbDrawable());
         if (isSpanTextShown && (spanTextPosition == SpanTextPosition.BOTTOM || spanTextPosition == SpanTextPosition.CENTER)) {
             drawSpanText(canvas, spanTextY);
         }
@@ -637,7 +635,6 @@ public class SpanlySlider extends BaseSpanly {
 
     private void drawBlockedIntervals(@NonNull Canvas canvas) {
         if (blockedIntervals.isEmpty() || trackRect.width() <= 0) return;
-        blockedPaint.setStyle(Paint.Style.FILL);
         for (BlockedInterval interval : blockedIntervals) {
             blockedPaint.setColor(interval.getColor());
             float s = minutesToPosition(interval.getStartMinutes());
@@ -665,24 +662,10 @@ public class SpanlySlider extends BaseSpanly {
         }
     }
 
-    private void drawSingleThumb(Canvas canvas, float x, float y, Drawable d, int tint) {
-        thumbPaint.setColor(thumbFillColor);
+    private void drawSingleThumb(Canvas canvas, float x, float y, @Nullable Drawable preparedDrawable) {
         canvas.drawCircle(x, y, thumbRadius, thumbPaint);
-        if (d != null) {
-            Drawable drawableToDraw = d.mutate();
-            if (tint != Color.TRANSPARENT) {
-                drawableToDraw.setColorFilter(tint, PorterDuff.Mode.SRC_IN);
-            } else {
-                drawableToDraw.clearColorFilter();
-                DrawableCompat.setTintList(drawableToDraw, null);
-            }
-            int size = (int) (thumbRadius * 1.2f);
-            drawableToDraw.setBounds((int) (x - (float) size / 2), (int) (y - (float) size / 2), (int) (x + (float) size / 2), (int) (y + (float) size / 2));
-            drawableToDraw.draw(canvas);
-        }
+        drawThumbDrawable(canvas, preparedDrawable, x, y, thumbRadius * 1.2f);
         if (thumbStrokeWidth > 0) {
-            thumbStrokePaint.setColor(thumbStrokeColor);
-            thumbStrokePaint.setStrokeWidth(thumbStrokeWidth);
             canvas.drawCircle(x, y, thumbRadius - thumbStrokeWidth / 2, thumbStrokePaint);
         }
     }

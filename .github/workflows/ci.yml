@@ -1,0 +1,70 @@
+name: Android CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build, Test & Lint
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Build, test, lint, and generate coverage report
+        run: >
+          ./gradlew
+          :Spanly:assembleDebug
+          :Spanly:assembleRelease
+          :Spanly:assembleDebugAndroidTest
+          :Spanly:testDebugUnitTest
+          :Spanly:lint
+          :Spanly:jacocoTestReport
+          --stacktrace
+
+      - name: Upload test, lint, and coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports
+          path: |
+            Spanly/build/reports/tests/
+            Spanly/build/reports/jacoco/
+            Spanly/build/reports/lint-results-*.html
+            Spanly/build/reports/lint-results-*.xml
+          if-no-files-found: ignore
+
+      - name: Upload AAR artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spanly-aar
+          path: Spanly/build/outputs/aar/*.aar
+          if-no-files-found: ignore
